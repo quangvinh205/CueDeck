@@ -1,5 +1,7 @@
 # CueDeck
 
+[English (US)](README-US.md)
+
 CueDeck là ứng dụng Windows để tải video, tạo và chỉnh phụ đề tiếng Việt, rồi xuất MP4. Bạn có thể nhập video từ liên kết hoặc từ máy, dán SRT có sẵn, chỉnh phụ đề trên khung xem trước và thêm giọng đọc tiếng Việt.
 
 ![Bàn dựng CueDeck với khung xem trước và kịch bản Vietsub](docs/screenshots/workbench.png)
