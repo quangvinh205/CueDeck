@@ -1,0 +1,122 @@
+/*!
+ * Tabler v1.7.3 (https://tabler.io)
+ * Copyright 2018-2026 The Tabler Authors
+ * Copyright 2018-2026 codecalm.net Paweł Kuna
+ * Licensed under MIT (https://github.com/tabler/tabler/blob/master/LICENSE)
+ */
+/* Scoped subset of the distributed tabler.css. */
+.gradio-container .card {
+  --tblr-card-spacer-y: 1.25rem;
+  --tblr-card-spacer-x: 1.25rem;
+  --tblr-card-title-spacer-y: 1.25rem;
+  --tblr-card-title-color: ;
+  --tblr-card-subtitle-color: ;
+  --tblr-card-border-width: var(--tblr-border-width);
+  --tblr-card-border-color: var(--tblr-border-color-translucent);
+  --tblr-card-border-radius: var(--tblr-border-radius-lg);
+  --tblr-card-box-shadow: var(--tblr-shadow-card);
+  --tblr-card-inner-border-radius: calc(var(--tblr-border-radius-lg) - (var(--tblr-border-width)));
+  --tblr-card-cap-padding-y: 1.25rem;
+  --tblr-card-cap-padding-x: 1.25rem;
+  --tblr-card-cap-bg: var(--tblr-bg-surface-tertiary);
+  --tblr-card-cap-color: inherit;
+  --tblr-card-height: ;
+  --tblr-card-color: inherit;
+  --tblr-card-bg: var(--tblr-bg-surface);
+  --tblr-card-img-overlay-padding: 1rem;
+  --tblr-card-group-margin: 1.5rem;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: var(--tblr-card-height);
+  color: var(--tblr-body-color);
+  word-wrap: break-word;
+  background-color: var(--tblr-card-bg);
+  background-clip: border-box;
+  border: var(--tblr-card-border-width) solid var(--tblr-card-border-color);
+  border-radius: var(--tblr-card-border-radius);
+  box-shadow: var(--tblr-card-box-shadow);
+}
+
+.gradio-container .avatar {
+  --tblr-avatar-size: var(--tblr-avatar-list-size, 2.5rem);
+  --tblr-avatar-status-size: 0.75rem;
+  --tblr-avatar-bg: var(--tblr-fill-tertiary);
+  --tblr-avatar-box-shadow-color: var(--tblr-border-color-translucent);
+  --tblr-avatar-box-shadow: inset 0 0 0 1px var(--tblr-avatar-box-shadow-color);
+  --tblr-avatar-font-size: 0.875rem;
+  --tblr-avatar-icon-size: 1.5rem;
+  --tblr-avatar-brand-size: 1.25rem;
+  --tblr-avatar-border-radius: var(--tblr-border-radius-pill);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tblr-avatar-size);
+  height: var(--tblr-avatar-size);
+  font-size: var(--tblr-avatar-font-size);
+  font-weight: var(--tblr-font-weight-medium);
+  line-height: 1;
+  color: var(--tblr-secondary);
+  text-align: center;
+  text-transform: uppercase;
+  vertical-align: bottom;
+  -webkit-user-select: none;
+  user-select: none;
+  background: var(--tblr-avatar-bg) no-repeat center/cover;
+  box-shadow: var(--tblr-avatar-box-shadow);
+  transition: color 0.3s, background-color 0.3s, box-shadow 0.3s;
+  border-radius: var(--tblr-avatar-border-radius);
+}
+
+.gradio-container .badge {
+  --tblr-badge-padding-x: 0.5em;
+  --tblr-badge-padding-y: 0.25em;
+  --tblr-badge-font-size: 0.85714285em;
+  --tblr-badge-font-weight: var(--tblr-font-weight-medium);
+  --tblr-badge-color: var(--tblr-secondary);
+  --tblr-badge-border-radius: var(--tblr-border-radius);
+  --tblr-badge-icon-size: 1em;
+  --tblr-badge-line-height: 1;
+  --tblr-badge-gap: 0.25rem;
+  display: inline-flex;
+  gap: var(--tblr-badge-gap);
+  align-items: center;
+  justify-content: center;
+  min-width: calc(1em + var(--tblr-badge-padding-y) * 2 + 2px);
+  padding: var(--tblr-badge-padding-y) var(--tblr-badge-padding-x);
+  overflow: hidden;
+  font-size: var(--tblr-badge-font-size);
+  font-weight: var(--tblr-badge-font-weight);
+  line-height: var(--tblr-badge-line-height);
+  color: var(--tblr-badge-color);
+  text-align: center;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  vertical-align: bottom;
+  -webkit-user-select: none;
+  user-select: none;
+  background: var(--tblr-fill-tertiary);
+  border: var(--tblr-border-width) var(--tblr-border-style) transparent;
+  border-radius: var(--tblr-badge-border-radius);
+}
+
+.gradio-container .badge-pill {
+  border-radius: var(--tblr-border-radius-pill);
+}
+
+.gradio-container .card {
+  transition: transform 0.3s ease-out, opacity 0.3s ease-out, box-shadow 0.3s ease-out;
+}
+
+.gradio-container .status-dot {
+  --tblr-status-dot-color: var(--tblr-status-color, oklch(55.55% 0 0deg));
+  --tblr-status-size: 0.5rem;
+  position: relative;
+  display: inline-block;
+  width: var(--tblr-status-size);
+  height: var(--tblr-status-size);
+  background: var(--tblr-status-dot-color);
+  border-radius: var(--tblr-border-radius-pill);
+}

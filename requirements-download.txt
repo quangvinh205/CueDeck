@@ -1,0 +1,7 @@
+yt-dlp[default]==2026.10.26
+cryptography==50.0.2
+httpx==0.28.1
+websockets==17.3
+playwright==1.64.1
+# F2, Apache-2.0, for Douyin
+f2 @ https://github.com/Johnserf-Seed/f2/archive/f6be8c0ffba9a127075bbeafe4838716650b6325.zip

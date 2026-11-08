@@ -1,0 +1,11 @@
+gradio==6.30.0
+faster-whisper==1.2.1
+pysubs2==1.9.0
+deep-translator==1.11.4
+google-genai==2.31.0
+edge-tts==7.3.1
+av==19.0.1
+numpy==2.5.4
+tqdm==4.70.1
+python-dotenv==1.2.4
+cryptography==50.0.2
