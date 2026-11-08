@@ -26,21 +26,19 @@ Lần đầu nhận diện lời thoại, Faster-Whisper sẽ tải mô hình đ
 
 ## Hai cách khởi động
 
-### 1. Dùng tệp khởi động
+### 1. Mở từ File Explorer
 
-Bấm đúp `start.bat` trong File Explorer. Nếu đang ở PowerShell tại thư mục CueDeck, bạn có thể chạy cùng tệp bằng lệnh `.\start.bat`. Tệp này tự chọn hai môi trường Python đã cài ở trên. Bạn có thể trỏ tới môi trường khác qua `VINI_EDITOR_PYTHON` và `VINI_DOWNLOAD_PYTHON`.
+Bấm đúp `start.bat` trong thư mục CueDeck.
 
-### 2. Chạy trực tiếp bằng Python trong PowerShell
+### 2. Mở từ PowerShell
 
-Mở PowerShell tại thư mục CueDeck. Chỉ định Python của bộ tải trước khi chạy ứng dụng bằng Python của môi trường editor.
+Mở PowerShell tại thư mục CueDeck và chạy lệnh sau.
 
 ```powershell
-$env:VINI_DOWNLOAD_PYTHON = (Resolve-Path '.\.venv-download\Scripts\python.exe').Path
-$env:GRADIO_ANALYTICS_ENABLED = 'False'
-.\.venv-editor\Scripts\python.exe -u -X utf8 .\src\app.py
+.\start.bat
 ```
 
-CueDeck mở trình duyệt ở [127.0.0.1:7861](http://127.0.0.1:7861/) theo mặc định. Nếu trình duyệt chưa tự mở, truy cập địa chỉ này bằng tay. Giữ cửa sổ lệnh mở trong lúc sử dụng và nhấn **Ctrl+C** khi muốn tắt app. Nếu cổng 7861 đang bận, đặt `$env:VINI_PORT = '7862'` trước khi chạy, rồi mở địa chỉ có cổng 7862.
+Tệp `start.bat` tự chọn môi trường Python cho bộ tải và trình chỉnh. CueDeck mở trình duyệt ở [127.0.0.1:7861](http://127.0.0.1:7861/) theo mặc định. Nếu trình duyệt chưa tự mở, truy cập địa chỉ này bằng tay. Giữ cửa sổ lệnh mở trong lúc sử dụng và nhấn **Ctrl+C** khi muốn tắt app. Nếu cổng 7861 đang bận, đặt `$env:VINI_PORT = '7862'` trước khi chạy trong PowerShell, rồi mở địa chỉ có cổng 7862.
 
 ## Nhập video
 
