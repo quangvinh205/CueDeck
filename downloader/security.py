@@ -40,12 +40,19 @@ def is_public_ip(value):
         return False
 
 
+_network_guard_installed = False
+
+
 def install_network_guard():
     """Guard all Python networking, including redirect/manifest target DNS.
 
     Worker uses native yt-dlp networking; external network downloaders and proxies
     are disabled. This is local-app defense, not a multi-tenant sandbox.
     """
+    global _network_guard_installed
+    if _network_guard_installed:
+        return
+    _network_guard_installed = True
     original_resolve = socket.getaddrinfo
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex
@@ -61,7 +68,7 @@ def install_network_guard():
         return answers
 
     def validated_address(sock, address):
-        if getattr(internal, "socketpair", False) or not isinstance(address, tuple):
+        if getattr(internal, "socketpair", False) or not isinstance(address, tuple) or len(address) < 2 or not isinstance(address[0], str):
             return address
         host = address[0]
         try:

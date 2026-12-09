@@ -70,7 +70,11 @@ def save_api_settings(ai_base_url, ai_api_key, ai_model, gemini_api_key, google_
 
 
 def load_api_settings_ui():
-    saved = load_settings()
+    try:
+        saved = load_settings()
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(f"[LocalSettings] Warning: could not load saved API settings: {exc}", flush=True)
+        saved = {}
     return (saved.get("ai_base_url", "https://generativelanguage.googleapis.com/v1beta/openai/"),
             saved.get("ai_api_key", ""), saved.get("ai_model", "gemini-3.5-flash-lite"),
             saved.get("gemini_api_key", os.getenv("GEMINI_API_KEY", "")), saved.get("google_tts_api_key", ""))

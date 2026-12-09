@@ -3,6 +3,7 @@ import asyncio
 import importlib.util
 import re
 import shutil
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -25,6 +26,8 @@ def classify_error(exc):
     if isinstance(exc, (EngineError, MediaError, douyin_guest.DouyinError)):
         return exc.code, exc.message
     text = str(exc).lower()
+    if "đã chặn" in text:
+        return "BLOCKED_URL", "Đã chặn kết nối tới địa chỉ mạng nội bộ."
     name = type(exc).__name__
     if isinstance(exc, TimeoutError) or name == "APITimeoutError":
         return "NETWORK", "Nguồn phản hồi quá chậm. Hãy kiểm tra mạng rồi thử lại."
@@ -50,8 +53,6 @@ def classify_error(exc):
         return "FFMPEG", "Chưa tìm thấy FFmpeg hoặc ghép file không thành công. Kiểm tra Cài đặt."
     if "unsupported url" in text:
         return "UNSUPPORTED", "Loại link này chưa được engine hỗ trợ. Hãy dùng link video đơn."
-    if "đã chặn" in text:
-        return "BLOCKED_URL", "Đã chặn kết nối tới địa chỉ mạng nội bộ."
     return "ENGINE_CHANGED", "Engine chưa xử lý được video này. Nguồn có thể đã thay đổi; hãy thử cookie mới hoặc engine khác."
 
 
@@ -136,8 +137,18 @@ def resolve_douyin(url):
     # Python's HTTP stack is protected by the worker network guard, including redirects.
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request, timeout=10) as response:
-        final, platform = normalize_url(response.url)
+    try:
+        with opener.open(request, timeout=10) as response:
+            final_url = response.url
+    except urllib.error.HTTPError as exc:
+        if exc.url and douyin_guest.video_id(exc.url):
+            final_url = exc.url
+        else:
+            raise
+    try:
+        final, platform = normalize_url(final_url)
+    except ValueError:
+        raise EngineError("BLOCKED_URL", "Link Douyin chuyển hướng sang nền tảng khác.") from None
     if platform != "douyin":
         raise EngineError("BLOCKED_URL", "Link Douyin chuyển hướng sang nền tảng khác.")
     return final
@@ -177,9 +188,11 @@ def detail_to_info(detail, video_id, user_agent="Mozilla/5.0"):
     candidates = list(video.get("bit_rate") or [])
     candidates.append({"play_addr": video.get("play_addr") or {}})
     for index, candidate in enumerate(candidates):
+        if not isinstance(candidate, dict):
+            continue
         addr = candidate.get("play_addr") or {}
         urls = addr.get("url_list") or []
-        url = next((u for u in urls if u.startswith("https://") or u.startswith("http://")), None)
+        url = next((u for u in urls if isinstance(u, str) and (u.startswith("https://") or u.startswith("http://"))), None)
         if not url:
             continue
         formats.append({"url": url, "format_id": str(index), "ext": "mp4", "protocol": "https" if url.startswith("https:") else "http",
@@ -191,7 +204,7 @@ def detail_to_info(detail, video_id, user_agent="Mozilla/5.0"):
         raise EngineError("UNSUPPORTED", "Nội dung này không có luồng video tải được. Bản đầu chưa hỗ trợ bài chỉ có ảnh.")
     return {"id": video_id, "title": detail.get("desc") or video_id,
             "uploader": (detail.get("author") or {}).get("nickname"),
-            "duration": (detail.get("duration") or 0) / 1000,
+            "duration": (detail.get("duration") or video.get("duration") or 0) / 1000,
             "formats": formats, "http_headers": {"Referer": "https://www.douyin.com/", "User-Agent": user_agent}}
 
 
@@ -271,6 +284,9 @@ def inspect_video(job):
 
 
 def download_video(job, progress):
+    directory = config.DOWNLOADS / job["id"]
+    if directory.exists():
+        shutil.rmtree(directory, ignore_errors=True)
     with create_ydl(job["platform"], quality=job["quality"], progress=progress, job_id=job["id"]) as ydl:
         if job["metadata"].get("engine_name") == "f2":
             source = f"https://www.douyin.com/video/{job['video_id']}" if job.get("video_id") else job["url"]
@@ -278,10 +294,11 @@ def download_video(job, progress):
             ydl.process_ie_result(info, download=True)
         else:
             ydl.extract_info(job["url"], download=True)
-    directory = config.DOWNLOADS / job["id"]
     candidates = [p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".flv"}
                   and not re.search(r"\.f[^.]+\.[^.]+$", p.name)]
     if not candidates:
         raise EngineError("FILE_INVALID", "Chưa tạo được file video hoàn chỉnh.")
     video = ensure_mp4(max(candidates, key=lambda p: p.stat().st_mtime))
-    return name_by_download_date(video, config.DOWNLOADS)
+    published = name_by_download_date(video, config.DOWNLOADS)
+    shutil.rmtree(directory, ignore_errors=True)
+    return published

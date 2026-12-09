@@ -22,3 +22,5 @@ Downloads/
 output/
 temp/
 .test-tmp/
+tests/
+.codex-attachments/

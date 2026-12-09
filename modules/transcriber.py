@@ -47,6 +47,7 @@ except ImportError:
 from faster_whisper import WhisperModel
 import pysubs2
 from tqdm import tqdm
+from modules.job_state import check_cancelled
 
 class Transcriber:
     def __init__(self, model_size: str = "small", device: str = "cuda", compute_type: str = "float16"):
@@ -108,8 +109,11 @@ class Transcriber:
             # Fetch first segment to verify CUDA pipeline doesn't raise DLL/OOM errors
             seg_list = []
             for seg in segments:
+                check_cancelled()
                 seg_list.append(seg)
                 print(f"[Transcriber] Đã nhận diện đến {seg.end:.1f}/{info.duration:.1f} giây ({len(seg_list)} câu)", flush=True)
+        except InterruptedError:
+            raise
         except Exception as e:
             if self.device == "cuda":
                 print(f"[Transcriber] CUDA runtime execution error ({e}). Falling back to CPU...")
@@ -126,6 +130,7 @@ class Transcriber:
                 )
                 seg_list = []
                 for seg in segments:
+                    check_cancelled()
                     seg_list.append(seg)
                     print(f"[Transcriber CPU] Đã nhận diện đến {seg.end:.1f}/{info.duration:.1f} giây ({len(seg_list)} câu)", flush=True)
             else:
@@ -138,11 +143,11 @@ class Transcriber:
         print(f"[Transcriber] Detected language: '{detected_lang}' (Confidence: {lang_prob:.2f}), Audio duration: {duration:.1f}s")
 
         results = []
-        for i, segment in enumerate(seg_list, start=1):
+        for segment in seg_list:
             text = segment.text.strip()
             if text:
                 results.append({
-                    "id": i,
+                    "id": len(results) + 1,
                     "start": segment.start,
                     "end": segment.end,
                     "text": text
@@ -156,8 +161,8 @@ class Transcriber:
         """Saves segments to standard SRT file using pysubs2."""
         subs = pysubs2.SSAFile()
         for seg in segments:
-            start_ms = int(seg["start"] * 1000)
-            end_ms = int(seg["end"] * 1000)
+            start_ms = round(seg["start"] * 1000)
+            end_ms = round(seg["end"] * 1000)
             subs.append(pysubs2.SSAEvent(start=start_ms, end=end_ms, text=seg["text"]))
 
         output_path = Path(output_srt).resolve()

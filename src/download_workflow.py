@@ -56,19 +56,24 @@ def submit_download(text, quality):
     job, _ = store.create(url, platform, quality, auto_start=True)
     if job["state"] == "ready":
         store.update(job["id"], state="queued", auto_start=1, message="Đang chờ tải")
+    elif job["state"] in {"pending", "inspecting"} and not job.get("auto_start"):
+        store.update(job["id"], auto_start=1)
     return job["id"]
 
 
 def retry_download(job_id):
     job = store.get(job_id)
-    if not job or job["state"] not in {"failed", "canceled", "waiting_auth"}:
+    missing = job and job['state'] == 'completed' and not store.completed_video(job)
+    if not job or (job["state"] not in {"failed", "canceled", "waiting_auth"} and not missing):
         raise ValueError("Chỉ thử lại tác vụ đã lỗi, đã hủy hoặc cần phiên truy cập.")
-    store.update(job_id, state="pending", message="Đang phân tích lại", progress=0, speed=0, attempt=0,
+    store.update(job_id, state="pending", message="Đang phân tích lại", progress=0, downloaded=0,
+                 total=0, speed=0, eta=None, file_path="", file_size=0, attempt=0,
                  error_code="", retry_at=0, auto_start=1)
 
 
 def save_download_session(platform, cookie):
     if platform not in config.PLATFORMS:
         raise ValueError("Hãy chọn nền tảng trước khi lưu phiên truy cập.")
+    cookie = cookie or ""
     sessions.save(platform, cookie)
     return "Đã lưu phiên truy cập." if cookie.strip() else "Đã xóa phiên truy cập."

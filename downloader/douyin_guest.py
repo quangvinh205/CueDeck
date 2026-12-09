@@ -55,12 +55,15 @@ def cached():
 
 def save(cookies, user_agent):
     init()
-    # Only Douyin/iesdouyin cookies are needed by the resolver, not ad cookies.
-    cookies = [c for c in cookies if any(c.get("domain", "").lstrip(".") == d or c.get("domain", "").lstrip(".").endswith("." + d)
-                                       for d in ("douyin.com", "iesdouyin.com"))]
-    secret = sessions.cipher().encrypt(json.dumps({"cookies": cookies, "user_agent": user_agent}).encode())
     now = time.time()
-    expiries = [c["expires"] for c in cookies if c.get("expires", -1) > 0]
+    # Only live Douyin/iesdouyin cookies are needed by the resolver, not ad or expired cookies.
+    cookies = [c for c in cookies
+               if (c.get("expires", -1) <= 0 or c["expires"] > now)
+               and any(c.get("domain", "").lstrip(".").lower() == d
+                       or c.get("domain", "").lstrip(".").lower().endswith("." + d)
+                       for d in ("douyin.com", "iesdouyin.com"))]
+    secret = sessions.cipher().encrypt(json.dumps({"cookies": cookies, "user_agent": user_agent}).encode())
+    expiries = [c["expires"] for c in cookies if c.get("expires", -1) > now]
     expires = min(now + TTL, min(expiries)) if expiries else now + TTL
     with store.connection() as db:
         db.execute("INSERT OR REPLACE INTO guest_sessions VALUES ('douyin',?,?,?,'pending','')", (secret, now, expires))
@@ -96,7 +99,7 @@ def cookie_header(guest):
     now = time.time()
     return "; ".join(f"{c['name']}={c['value']}" for c in guest.get("cookies", [])
                      if c.get("name") and (c.get("expires", -1) <= 0 or c["expires"] > now)
-                     and c.get("domain", "").lstrip(".") in {"douyin.com", "www.douyin.com"})
+                     and c.get("domain", "").lstrip(".").lower() in {"douyin.com", "www.douyin.com"})
 
 
 def video_id(url):
@@ -155,6 +158,7 @@ def browser_channel():
 
 @contextmanager
 def browser_lock():
+    config.prepare()
     f = (config.DATA / ".douyin-browser.lock").open("a+b")
     # Acquire before any I/O: another Windows process may hold byte zero.
     f.seek(0)
@@ -254,7 +258,10 @@ async def inspect_public_page(url, refresh=False):
                     if final.startswith("about:"):
                         raise DouyinError("NETWORK", "Chưa mở được trang Douyin. Hãy kiểm tra kết nối mạng rồi thử lại.")
                     from .security import normalize_url
-                    final, platform = normalize_url(final)
+                    try:
+                        final, platform = normalize_url(final)
+                    except ValueError:
+                        raise DouyinError("BLOCKED_URL", "Link chuyển hướng ra ngoài Douyin.") from None
                     if platform != "douyin":
                         raise DouyinError("BLOCKED_URL", "Link chuyển hướng ra ngoài Douyin.")
                     wanted = wanted or video_id(final)
@@ -262,13 +269,18 @@ async def inspect_public_page(url, refresh=False):
                         raise DouyinError("UNSUPPORTED", "Không nhận diện được mã video từ link Douyin.")
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline and not details:
-                        html = await asyncio.wait_for(page.content(), timeout=3)
-                        detail = embedded_detail(html, wanted)
-                        if detail:
-                            details.append(detail); break
-                        for selector in ("#captcha_container", ".captcha_verify_container", 'iframe[src*="captcha"]'):
-                            if await page.locator(selector).first.is_visible():
-                                raise DouyinError("SOURCE_CHALLENGE", "Douyin đang yêu cầu xác minh trình duyệt. App đã dừng tự thử; bạn có thể cấp phiên truy cập trong Cài đặt.")
+                        try:
+                            html = await asyncio.wait_for(page.content(), timeout=3)
+                            detail = embedded_detail(html, wanted)
+                            if detail:
+                                details.append(detail); break
+                            for selector in ("#captcha_container", ".captcha_verify_container", 'iframe[src*="captcha"]'):
+                                if await page.locator(selector).first.is_visible():
+                                    raise DouyinError("SOURCE_CHALLENGE", "Douyin đang yêu cầu xác minh trình duyệt. App đã dừng tự thử; bạn có thể cấp phiên truy cập trong Cài đặt.")
+                        except DouyinError:
+                            raise
+                        except Exception:
+                            pass
                         await page.wait_for_timeout(700)
                     phase("Đang lưu và kiểm tra phiên khách Douyin")
                     user_agent = await asyncio.wait_for(page.evaluate("navigator.userAgent"), timeout=3)

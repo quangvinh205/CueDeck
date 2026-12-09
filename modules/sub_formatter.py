@@ -16,6 +16,8 @@ def format_line_breaks(text: str, max_chars: int = 42) -> str:
         return text
 
     words = text.split(" ")
+    if len(words) < 2:
+        return text
     mid_point = len(text) // 2
     best_split = -1
     best_diff = float("inf")
@@ -77,16 +79,77 @@ def create_translation_batches(segments: List[Dict], batch_size: int = 25) -> Li
 def _measurement_font(font_name: str, bold: bool):
     filename = {"Segoe UI": "segoeuib.ttf" if bold else "segoeui.ttf",
                 "Arial": "arialbd.ttf" if bold else "arial.ttf"}.get(font_name, font_name)
-    try:
-        return ImageFont.truetype(filename, 100)
-    except OSError:
-        return ImageFont.truetype(str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / filename), 100)
+    win_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for candidate in (filename, str(win_fonts / filename), "arialbd.ttf" if bold else "arial.ttf",
+                      str(win_fonts / ("arialbd.ttf" if bold else "arial.ttf"))):
+        try:
+            return ImageFont.truetype(candidate, 100)
+        except OSError:
+            continue
+    return ImageFont.load_default()
 
 
 def single_line_text(text: str) -> str:
     """Remove ASS overrides and flatten manual breaks without losing Vietnamese marks."""
     text = re.sub(r"\{\\[^}]*\}", "", str(text))
     return unicodedata.normalize("NFC", re.sub(r"\s+", " ", text.replace(r"\N", " ").replace(r"\n", " ")).strip())
+
+
+def measure_subtitle_line(text: str, font_size: float = 20, font_name: str = "Segoe UI", bold: bool = True, spacing: float = -0.3) -> float:
+    """Measure one line in ASS coordinates, including the configured letter spacing."""
+    return _measurement_font(font_name, bold).getlength(text) / 100 * font_size + max(0, len(text) - 1) * spacing
+
+
+def layout_subtitle_lines(text: str, max_width: float, font_size: float = 20, font_name: str = "Segoe UI", bold: bool = True, spacing: float = -0.3) -> List[str]:
+    """Wrap to measured width without reducing the user's selected font size."""
+    text = re.sub(r"< *\/? *[a-zA-Z][^>]*>", "", str(text))
+    text = re.sub(r"\{\\[^}]*\}", "", text)
+    text = unicodedata.normalize("NFC", text.replace(r"\N", "\n").replace(r"\n", "\n"))
+    max_width = max(1.0, float(max_width))
+    result = []
+
+    def fits(value):
+        return measure_subtitle_line(value, font_size, font_name, bold, spacing) <= max_width
+
+    for source_line in text.splitlines() or [""]:
+        words = source_line.split()
+        if not words:
+            result.append("")
+            continue
+        paragraph_start = len(result)
+        line = ""
+        for word in words:
+            candidate = f"{line} {word}" if line else word
+            if fits(candidate):
+                line = candidate
+                continue
+            if line:
+                result.append(line)
+                line = ""
+            # Unspaced source text and long URLs also need to fit the box.
+            for char in word:
+                if line and not fits(line + char):
+                    result.append(line)
+                    line = ""
+                line += char
+        if line:
+            result.append(line)
+        # Avoid a nearly full first line followed by a single orphan word.
+        # Keep long-token splitting unchanged and balance natural two-line text only.
+        if len(result) - paragraph_start == 2 and len(words) > 1 and all(fits(word) for word in words):
+            best_lines = result[paragraph_start:]
+            best_difference = float("inf")
+            for split in range(1, len(words)):
+                left = " ".join(words[:split])
+                right = " ".join(words[split:])
+                left_width = measure_subtitle_line(left, font_size, font_name, bold, spacing)
+                right_width = measure_subtitle_line(right, font_size, font_name, bold, spacing)
+                difference = abs(left_width - right_width)
+                if left_width <= max_width and right_width <= max_width and difference < best_difference:
+                    best_lines = [left, right]
+                    best_difference = difference
+            result[paragraph_start:] = best_lines
+    return result
 
 
 def build_ass_file(
@@ -138,17 +201,14 @@ def build_ass_file(
     pos_y = int(1080 * (pos_y_pct / 100.0))
     pos_tag = f"{{\\an2\\pos({pos_x},{pos_y})}}"
     available_width = 1920 * min(100.0, max(1.0, float(box_width_pct))) / 100 - 2 * (style.outline + style.shadow)
-    measure_font = _measurement_font(font_name, bold)
 
     for seg in segments:
-        start_ms = int(seg["start"] * 1000)
-        end_ms = int(seg["end"] * 1000)
-        formatted_text = single_line_text(seg["text"])
-        measured_width = measure_font.getlength(formatted_text) / 100 * font_size + max(0, len(formatted_text) - 1) * style.spacing
-        fitted_size = max(0.1, min(float(font_size), font_size * max(1, available_width) / max(1, measured_width)))
-        # Escape literal braces so user text cannot inject ASS styling.
-        formatted_text = formatted_text.replace("{", r"\{").replace("}", r"\}")
-        event_tag = pos_tag + f"{{\\q2\\fs{fitted_size:.2f}}}"
+        start_ms = round(seg["start"] * 1000)
+        end_ms = round(seg["end"] * 1000)
+        lines = layout_subtitle_lines(seg["text"], available_width, font_size, font_name, bold, style.spacing)
+        # Escape each line before adding trusted ASS hard breaks.
+        formatted_text = r"\N".join(line.replace("{", r"\{").replace("}", r"\}") for line in lines)
+        event_tag = pos_tag + f"{{\\q2\\fs{float(font_size):.2f}}}"
         subs.append(pysubs2.SSAEvent(start=start_ms, end=end_ms, text=f"{event_tag}{formatted_text}", style="Default"))
 
     output_path = Path(output_ass).resolve()

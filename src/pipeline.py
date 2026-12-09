@@ -1,6 +1,7 @@
 import sys
 import os
 import re
+import gc
 import shutil
 import argparse
 import uuid
@@ -35,6 +36,7 @@ from modules.context_translation import custom_ai_generator
 from modules.job_state import check_cancelled, write_json, read_json
 from modules.media_quality import validate_video
 from modules.script_review import apply_cue_settings, parse_script, hydrate_spoken_script
+from modules.cue_splitter import split_long_cues
 
 
 VIETNAM_TIMEZONE = timezone(timedelta(hours=7))
@@ -60,10 +62,10 @@ def finalize_rendered_video(video_path, job_dir=None):
     job_dir = Path(job_dir) if job_dir else create_output_job_dir(video_path.stem, finished_at)
     job_dir.mkdir(parents=True, exist_ok=True)
     destination = job_dir / filename
-    video_path.rename(destination)
+    shutil.move(str(video_path), str(destination))
     validation = video_path.with_suffix('.validation.json')
     if validation.exists():
-        validation.rename(destination.with_suffix('.validation.json'))
+        shutil.move(str(validation), str(destination.with_suffix('.validation.json')))
     return destination
 
 
@@ -85,7 +87,7 @@ def run_vietsub_pipeline(
     speech_speed: float = 1.0,
     mask_config: Optional[Dict] = None,
     sub_color: str = "white",
-    sub_font_size: int = 20,
+    sub_font_size: int = 48,
     sub_box_width_pct: float = 100.0,
     sub_box_padding_px: float = 2.5,
     sub_pos_x: float = 50.0,
@@ -99,6 +101,8 @@ def run_vietsub_pipeline(
     prepare_only: bool = False,
     project_dir: Optional[str | Path] = None,
     keep_voice: bool = True,
+    auto_fit_voice: bool = True,
+    max_voice_speed: float = 2.0,
 ) -> Dict[str, str]:
     """
     Executes the end-to-end Vietsub pipeline for any video (especially long ones).
@@ -135,7 +139,7 @@ def run_vietsub_pipeline(
     job_dir.mkdir(parents=True, exist_ok=True)
     state_path = job_dir / 'project.json'
     state = read_json(state_path) if state_path.exists() else {}
-    if state and state.get('source') != str(video_path):
+    if state and state.get('source') and os.path.normcase(str(Path(state['source']).resolve())) != os.path.normcase(str(video_path)):
         raise ValueError('Video không khớp dự án đã lưu.')
     state.update(source=str(video_path), base_name=state.get('base_name', base_name), stage='preparing')
     base_name = state['base_name']
@@ -150,7 +154,12 @@ def run_vietsub_pipeline(
         audio_wav = extract_audio(video_path, session_dir / "audio_16k.wav")
         report_progress(0.20, f"Đang nhận diện giọng nói bằng Faster-Whisper ({whisper_model})...")
         transcriber = Transcriber(model_size=whisper_model, device=device, compute_type=compute_type)
-        segments, detected_lang = transcriber.transcribe(audio_wav, language=source_lang, vad_filter=True)
+        try:
+            segments, detected_lang = transcriber.transcribe(audio_wav, language=source_lang, vad_filter=True)
+        finally:
+            # Release Whisper VRAM/RAM before translation and NVENC video encoding.
+            del transcriber
+            gc.collect()
         if not segments:
             raise ValueError("Không tìm thấy tiếng nói trong video.")
         state.update(segments=segments, language=source_lang or detected_lang, stage='transcribed')
@@ -184,11 +193,13 @@ def run_vietsub_pipeline(
             tiktok_wording=tiktok_wording,
             on_progress=translation_progress,
         )
+        translated_segments = split_long_cues(translated_segments, bilingual=bilingual)
         state.update(translated_segments=translated_segments, bilingual=bilingual, stage='review')
         write_json(state_path, state)
     translated_segments = state['translated_segments']
     if state.get('edited_srt') and Path(state['edited_srt']).exists():
         translated_segments = parse_script(Path(state['edited_srt']).read_text(encoding='utf-8'))
+        translated_segments = hydrate_spoken_script(apply_cue_settings(translated_segments, job_dir), job_dir)
 
     # Save translated files
     report_progress(0.64, "Đang lưu kịch bản để duyệt")
@@ -218,7 +229,8 @@ def run_vietsub_pipeline(
     if enable_voiceover:
         report_progress(0.65, f"Đang tạo giọng đọc thuyết minh ({voice_name})...")
         vg = VoiceGenerator(voice=voice_name, temp_dir=session_dir, google_tts_api_key=google_tts_api_key,
-                            keep_voice=keep_voice, progress_callback=lambda msg: report_progress(.65, msg))
+                            keep_voice=keep_voice, progress_callback=lambda msg: report_progress(.65, msg),
+                            auto_fit=auto_fit_voice, max_speed=max_voice_speed)
         voiceover_audio = job_dir / f"{base_name}_voiceover.mp3"
         vg.create_synced_dubbing(translated_segments, total_duration, voiceover_audio, speech_speed=speech_speed)
 
@@ -282,7 +294,7 @@ def re_render_edited_video(
     original_srt: Optional[str | Path] = None,
     mask_config: Optional[Dict] = None,
     sub_color: str = "white",
-    sub_font_size: int = 20,
+    sub_font_size: int = 48,
     sub_box_width_pct: float = 100.0,
     sub_box_padding_px: float = 2.5,
     sub_pos_x: float = 50.0,
@@ -301,6 +313,8 @@ def re_render_edited_video(
     preview_only: bool = False,
     burn_mode: str = "hardsub",
     enable_voiceover: Optional[bool] = None,
+    auto_fit_voice: bool = True,
+    max_voice_speed: float = 2.0,
 ) -> Dict[str, str]:
     """
     Instantly re-renders the video with user-edited subtitles and mask settings.
@@ -318,6 +332,7 @@ def re_render_edited_video(
     clean_prefix = re.sub(r'[^a-zA-Z0-9_\-]+', '_', output_prefix).strip('_')[:20] or "video"
     base_name = f"{clean_prefix}_edited_{timestamp_id}"
     job_dir = Path(original_srt).resolve().parent if original_srt else create_output_job_dir(base_name, started_at)
+    job_dir.mkdir(parents=True, exist_ok=True)
     session_dir = TEMP_DIR / base_name
     session_dir.mkdir(parents=True, exist_ok=True)
 
@@ -331,12 +346,14 @@ def re_render_edited_video(
     subs = pysubs2.load(str(new_srt), encoding="utf-8")
     # Preserve the user's SRT wording for TTS before adding ASS position tags
     # and display wrapping for the rendered video.
+    # Normalize pysubs2 '\\N' line breaks to '\n' so cue_key() matches
+    # parse_script() and per-cue speech_speed settings are preserved.
     voice_script_segments = [
         {
             "id": i + 1,
             "start": event.start / 1000.0,
             "end": event.end / 1000.0,
-            "text": event.text,
+            "text": event.text.replace("\\N", "\n"),
         }
         for i, event in enumerate(subs.events)
     ]
@@ -345,7 +362,7 @@ def re_render_edited_video(
     voice_script_segments = hydrate_spoken_script(apply_cue_settings(voice_script_segments, job_dir), job_dir)
     state_path = job_dir / 'project.json'
     state = read_json(state_path) if state_path.exists() else {'source': str(source_path)}
-    if state.get('source') != str(source_path):
+    if state.get('source') and os.path.normcase(str(Path(state['source']).resolve())) != os.path.normcase(str(source_path)):
         raise ValueError('Video nguồn không khớp dự án.')
     state.update(stage='voice_validation', edited_srt=str(new_srt))
     write_json(state_path, state)
@@ -360,13 +377,16 @@ def re_render_edited_video(
     # 3. Regenerate voiceover if requested or if script was edited
     if enable_voiceover is False:
         voiceover_audio = None
-    if update_voiceover or voiceover_audio:
+    voice_report_path = None
+    if enable_voiceover is not False and (update_voiceover or voiceover_audio):
         print(f"[Pipeline] Đang tạo lại giọng đọc theo kịch bản SRT vừa chỉnh sửa...")
         vg = VoiceGenerator(voice=voice_name, temp_dir=session_dir, google_tts_api_key=google_tts_api_key,
-                            keep_voice=keep_voice, progress_callback=progress_callback)
+                            keep_voice=keep_voice, progress_callback=progress_callback,
+                            auto_fit=auto_fit_voice, max_speed=max_voice_speed)
         new_voice_file = job_dir / f"{base_name}_voiceover.mp3"
         vg.create_synced_dubbing(voice_script_segments, total_duration, new_voice_file, speech_speed=speech_speed)
         voiceover_audio = new_voice_file
+        voice_report_path = new_voice_file.with_suffix('.timing.json')
 
     if original_volume is None:
         original_volume = 0.0 if voiceover_audio else 1.0
@@ -425,7 +445,8 @@ def re_render_edited_video(
         "vietsub_srt": str(new_srt),
         "vietsub_ass": str(new_ass),
         "voiceover_audio": str(voiceover_audio) if voiceover_audio else "",
-        "original_srt": str(original_srt) if original_srt else ""
+        "original_srt": str(original_srt) if original_srt else "",
+        "voice_report": str(voice_report_path) if voice_report_path else ""
     }
 
 

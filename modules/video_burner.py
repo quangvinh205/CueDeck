@@ -14,7 +14,7 @@ def run_ffmpeg_with_logs(cmd):
     recent_lines = deque(maxlen=200)
     with subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, errors="replace", bufsize=1,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
     ) as process:
         lines = queue.Queue()
         def read_output():
@@ -52,7 +52,7 @@ def probe_nvenc():
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=256x256:rate=10",
            "-frames:v", "3", "-c:v", "h264_nvenc", "-f", "null", "-"]
     try:
-        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=15)
+        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", check=True, timeout=15)
         return True, 'NVENC đã mã hóa thử thành công.'
     except subprocess.CalledProcessError as exc:
         reason = '\n'.join((exc.stderr or 'Không mở được encoder NVENC.').splitlines()[:3])
@@ -66,11 +66,18 @@ def is_nvenc_available() -> bool:
 
 def escape_ffmpeg_filter_path(file_path: Path) -> str:
     r"""
-    Escapes file path properly for FFmpeg filtergraph syntax on Windows.
-    Colon must be escaped with a backslash: 'D\:/path/sub.srt'
+    Escapes file path properly for FFmpeg single-quoted filtergraph values on Windows.
+    Handles colons, single quotes, backslashes, and filtergraph brackets.
     """
     posix_path = file_path.as_posix()
-    escaped = posix_path.replace(":", r"\:")
+    escaped = (
+        posix_path
+        .replace("\\", r"\\")
+        .replace(":", r"\:")
+        .replace("'", r"'\''")
+        .replace("[", r"\[")
+        .replace("]", r"\]")
+    )
     return escaped
 
 def build_single_mask_filter(mask_config: Dict, idx: int = 0) -> str:
@@ -141,7 +148,7 @@ def build_mask_filter(mask_config: Dict | list) -> tuple[str, bool]:
     if not filter_parts:
         return "null", False
 
-    needs_complex_filter = any(cfg.get("style") == "blur" for cfg in configs)
+    needs_complex_filter = any("split[" in part for part in filter_parts)
     return ",".join(filter_parts), needs_complex_filter
 
 def burn_subtitles(
@@ -168,6 +175,7 @@ def burn_subtitles(
         output_path = Path(output_video).resolve()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    encoder = None
 
     if mode == "softsub" and sub_path:
         print(f"[VideoBurner] Generating softsub (stream copy, ultra fast)...")
@@ -237,7 +245,7 @@ def burn_subtitles(
     print(f"[VideoBurner] Running FFmpeg command: {' '.join(cmd)}")
     res = run_ffmpeg_with_logs(cmd)
     if res.returncode != 0:
-        if mode == "hardsub" and encoder == "h264_nvenc":
+        if encoder == "h264_nvenc":
             print(f"[VideoBurner] NVENC encoding failed, retrying with CPU libx264...")
             fallback_cmd = [
                 "ffmpeg", "-y",

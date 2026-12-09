@@ -67,9 +67,13 @@ def get(job_id):
 def completed_video(job):
     if not job or job["state"] != "completed" or not job["file_path"]:
         return None
-    path = Path(job["file_path"]).resolve()
-    if path.is_relative_to(config.DOWNLOADS) and path.is_file() and path.suffix.lower() == ".mp4":
-        return path
+    try:
+        path = Path(job["file_path"]).resolve()
+        downloads_root = config.DOWNLOADS.resolve()
+        if path.is_relative_to(downloads_root) and path.is_file() and path.suffix.lower() == ".mp4":
+            return path
+    except OSError:
+        return None
     return None
 
 
@@ -127,7 +131,8 @@ def recover():
 
 def settings():
     with connection() as db:
-        return {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT * FROM settings")}
+        saved = {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT * FROM settings")}
+    return {**DEFAULTS, **saved}
 
 
 def save_settings(values):

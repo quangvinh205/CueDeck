@@ -21,7 +21,15 @@ from tqdm import tqdm
 
 from modules.sub_formatter import create_translation_batches, format_line_breaks
 from modules.context_translation import ContextTranslator, ollama_generator, custom_ai_generator, DIRECT_TRANSLATION_INSTRUCTION
-from modules.context_translation import ZH_VI_INSTRUCTION, TIKTOK_WORDING_INSTRUCTION
+from modules.context_translation import ZH_VI_INSTRUCTION, TIKTOK_WORDING_INSTRUCTION, _sleep_cancellable
+from modules.job_state import check_cancelled
+
+
+def _parse_json_response(text: str):
+    cleaned = (text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned).strip()
+    return json.loads(cleaned)
 
 SYSTEM_INSTRUCTION = """Bạn là biên tập viên lời thoại và thuyết minh tiếng Việt chuyên nghiệp.
 Hãy dịch phụ đề sang tiếng Việt tự nhiên để vừa dễ đọc trên màn hình, vừa nghe mượt khi chuyển thành giọng đọc.
@@ -176,6 +184,7 @@ Trả về đủ ID theo schema trong hướng dẫn hệ thống.
 Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
 
         for attempt in range(retry_count):
+            check_cancelled()
             try:
                 response = self.client.models.generate_content(
                     model=self.model,
@@ -186,17 +195,25 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
                         temperature=0.3,
                     )
                 )
-                data = json.loads(response.text)
+                data = _parse_json_response(response.text)
+                if isinstance(data, dict):
+                    data = data.get("translations") or data.get("subtitles") or []
+                if not isinstance(data, list):
+                    raise ValueError("Gemini không trả về danh sách bản dịch JSON.")
                 result = {}
                 for item in data:
+                    if not isinstance(item, dict):
+                        continue
                     item_id = item.get("id")
                     vietsub = item.get("vietsub") or item.get("text") or ""
                     if item_id is not None:
-                        result[int(item_id)] = vietsub.strip()
+                        result[int(item_id)] = str(vietsub).strip()
                 return result
+            except InterruptedError:
+                raise
             except Exception as e:
                 print(f"[Translator] Gemini batch attempt {attempt + 1}/{retry_count} failed: {e}")
-                time.sleep(1.5 * (attempt + 1))
+                _sleep_cancellable(1.5 * (attempt + 1))
 
         # Fallback to free translator if Gemini fails
         print("[Translator] Gemini batch failed, falling back to free translation for this batch.")
@@ -237,10 +254,11 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
 
         # Fallback: translate missing or failed lines individually
         for item in batch:
+            check_cancelled()
             seg_id = int(item["id"])
             if seg_id not in result or not result[seg_id]:
                 result[seg_id] = self.translate_with_free_services(item["text"], source_lang=source_lang)
-                time.sleep(0.08)
+                _sleep_cancellable(0.08)
 
         return result
 
@@ -290,11 +308,12 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
                     raise ValueError("Bảng thuật ngữ phải là JSON gồm các cặp Trung: Việt.")
             if self.client and translation_mode != "ollama":
                 def generate(system, prompt):
+                    check_cancelled()
                     response = self.client.models.generate_content(
                         model=self.model, contents=prompt,
                         config=types.GenerateContentConfig(system_instruction=system,
                             response_mime_type="application/json", temperature=0.2))
-                    return json.loads(response.text)
+                    return _parse_json_response(response.text)
             else:
                 try:
                     generate = ollama_generator()
@@ -305,6 +324,7 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
         elif translation_mode == "google":
             print(f"[Translator] Đang dịch từng dòng trực tiếp bằng Google Translate ({len(segments)} dòng)...")
             for seg in tqdm(segments, desc="Dịch Vietsub (Google Translate)"):
+                check_cancelled()
                 original = str(seg.get("text", "")).strip()
                 translated = _translate_google_robust(original, source_lang=source_lang)
                 if not translated or (
@@ -317,11 +337,12 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
                     )
                 translated_map[seg["id"]] = translated
                 report_translated(len(translated_map))
-                time.sleep(0.12)
+                _sleep_cancellable(0.12)
         elif self.client:
             print(f"[Translator] Đang dịch {len(segments)} dòng bằng Gemini API ({self.model})...")
             batches = create_translation_batches(segments, batch_size=batch_size)
             for batch in tqdm(batches, desc="Dịch Vietsub (Gemini)"):
+                check_cancelled()
                 batch_result = self.translate_batch_gemini(batch)
                 translated_map.update(batch_result)
                 report_translated(len(translated_map))
@@ -329,13 +350,15 @@ Dữ liệu:\n{json.dumps(batch, ensure_ascii=False, indent=2)}"""
             print(f"[Translator] Chế độ dịch miễn phí (Free Translation) cho {len(segments)} dòng...")
             batches = create_translation_batches(segments, batch_size=batch_size)
             for batch in tqdm(batches, desc="Dịch Vietsub (Miễn phí)"):
+                check_cancelled()
                 batch_result = self.translate_free_context_batch(batch, source_lang=source_lang)
                 translated_map.update(batch_result)
                 report_translated(len(translated_map))
-                time.sleep(0.25)  # Safe pause to avoid triggering Google IP block
+                _sleep_cancellable(0.25)  # Safe pause to avoid triggering Google IP block
 
         # Quality check & sanitize: Ensure no line was left blank or in original untranslated text
         for seg in segments:
+            check_cancelled()
             seg_id = seg["id"]
             trans_text = (translated_map.get(seg_id) or "").strip()
             orig_text = str(seg.get("text", "")).strip()

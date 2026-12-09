@@ -19,7 +19,17 @@ class LocalRequestGuard:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        scope_type = scope["type"]
+        if scope_type == "websocket":
+            headers = Headers(scope=scope)
+            http_scheme = "https" if scope.get("scheme") == "wss" else "http"
+            expected_origin = f'{http_scheme}://{headers.get("host", "")}'
+            origin = headers.get("origin")
+            if (origin is not None and origin != expected_origin) or headers.get("sec-fetch-site") == "cross-site":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            return await self.app(scope, receive, send)
+        if scope_type != "http":
             return await self.app(scope, receive, send)
 
         headers = Headers(scope=scope)
@@ -40,7 +50,7 @@ class LocalRequestGuard:
                 target = path[len(prefix):]
                 filename = Path(target)
                 if is_network_path(target) or target.lower().startswith(("http:", "https:")) or (
-                    filename.suffix.lower() not in SERVED_SUFFIXES and not filename.name.endswith(".validation.json")
+                    filename.suffix.lower() not in SERVED_SUFFIXES and not filename.name.lower().endswith(".validation.json")
                 ):
                     return await PlainTextResponse("Loại tệp không được phép.", status_code=403)(scope, receive, send)
                 break

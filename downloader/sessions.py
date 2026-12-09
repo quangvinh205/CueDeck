@@ -1,25 +1,44 @@
 import http.cookiejar
 import os
+import re
 import time
-from cryptography.fernet import Fernet
+import uuid
+from cryptography.fernet import Fernet, InvalidToken
 
 from . import config, store
 
 
 def cipher():
+    config.prepare()
     key_path = config.DATA / ".session.key"
     if not key_path.exists():
+        key = Fernet.generate_key()
+        tmp_path = config.DATA / f".session.key.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         try:
-            fd = os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "wb") as f:
-                f.write(Fernet.generate_key())
-        except FileExistsError:
-            pass
+                f.write(key)
+            try:
+                os.link(tmp_path, key_path)
+            except FileExistsError:
+                pass
+            except OSError:
+                # Fallback for filesystems without hardlink support.
+                try:
+                    fd = os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(key)
+                except FileExistsError:
+                    pass
+        finally:
+            tmp_path.unlink(missing_ok=True)
     return Fernet(key_path.read_bytes())
 
 
 def save(platform, text):
-    text = text.strip()
+    if platform not in config.PLATFORMS:
+        raise ValueError("Nền tảng không hợp lệ.")
+    text = (text or "").strip()
     if not text:
         remove(platform)
         return
@@ -53,7 +72,12 @@ def status():
 def load(platform):
     with store.connection() as db:
         row = db.execute("SELECT secret FROM sessions WHERE platform=?", (platform,)).fetchone()
-    return cipher().decrypt(row[0]).decode() if row else ""
+    if not row:
+        return ""
+    try:
+        return cipher().decrypt(row[0]).decode()
+    except InvalidToken:
+        return ""
 
 
 def cookie_jar(platform):
@@ -63,14 +87,18 @@ def cookie_jar(platform):
         return jar
     if "\t" in text:
         for line in text.splitlines():
-            if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+            if not line.strip() or (line.startswith("#") and not line.startswith("#HttpOnly_")):
                 continue
-            domain, sub, path, secure, expiry, name, value = line.removeprefix("#HttpOnly_").split("\t", 6)
+            parts = line.removeprefix("#HttpOnly_").split("\t", 6)
+            if len(parts) != 7:
+                continue
+            domain, sub, path, secure, expiry, name, value = parts
             expires = int(expiry) if expiry.isdigit() and int(expiry) > 0 else None
-            jar.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, domain, sub == "TRUE", domain.startswith("."), path, True, secure == "TRUE", expires, expires is None, None, None, {}, False))
+            jar.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, domain, sub.upper() == "TRUE", domain.startswith("."), path, True, secure.upper() == "TRUE", expires, expires is None, None, None, {}, False))
     else:
         domain = "." + config.PLATFORMS[platform][1][0]
-        for part in text.removeprefix("Cookie:").strip().split(";"):
+        header = re.sub(r"^cookie:\s*", "", text, flags=re.IGNORECASE).strip()
+        for part in header.split(";"):
             if "=" not in part:
                 continue
             name, value = part.strip().split("=", 1)
